@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>مورس بالاهتزاز</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;max-width:720px;margin:24px auto;padding:0 14px;line-height:1.6}
+    textarea{width:100%;min-height:90px;font-size:18px;padding:10px}
+    button{font-size:18px;padding:10px 14px;margin:8px 6px 0 0;cursor:pointer}
+    .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+    code{background:#f3f3f3;padding:2px 6px;border-radius:6px}
+    .hint{color:#444;font-size:14px;margin-top:10px}
+    .out{margin-top:12px;padding:10px;background:#fafafa;border:1px solid #eee;border-radius:10px}
+  </style>
+</head>
+<body>
+  <h2>تحويل النص إلى شفرة مورس بالاهتزاز (Android Chrome)</h2>
+
+  <label for="txt">اكتب العبارة:</label>
+  <textarea id="txt">رمضان كريم ، تحياتي</textarea>
+
+  <div class="row">
+    <button id="btnGo">اهتز الآن</button>
+    <button id="btnStop">إيقاف</button>
+  </div>
+
+  <div class="hint">
+    • النقطة = اهتزاز قصير، الشرطة = اهتزاز طويل<br/>
+    • لازم تضغط زر <b>اهتز الآن</b> على الجوال لأن المتصفح يمنع التشغيل التلقائي<br/>
+    • إذا جهازك على وضع صامت/عدم إزعاج غالبًا الاهتزاز يظل يعمل، لكن بعض الأجهزة تقيده.
+  </div>
+
+  <div class="out">
+    <div>المورس:</div>
+    <div id="morse" style="margin-top:6px;font-size:16px;direction:ltr;unicode-bidi:bidi-override"></div>
+    <div id="status" style="margin-top:8px;color:#0a6"></div>
+  </div>
+
+<script>
+  // Morse map (letters/numbers + Arabic mapping to closest Latin where possible)
+  const MORSE = {
+    "A":".-","B":"-...","C":"-.-.","D":"-..","E":".","F":"..-.","G":"--.","H":"....","I":"..","J":".---",
+    "K":"-.-","L":".-..","M":"--","N":"-.","O":"---","P":".--.","Q":"--.-","R":".-.","S":"...","T":"-",
+    "U":"..-","V":"...-","W":".--","X":"-..-","Y":"-.--","Z":"--..",
+    "0":"-----","1":".----","2":"..---","3":"...--","4":"....-","5":".....","6":"-....","7":"--...","8":"---..","9":"----.",
+    ".":".-.-.-",",":"--..--","?":"..--..","!":"-.-.--",":":"---...",";":"-.-.-.","(":"-.--.",")":"-.--.-","'":".----.","/":"-..-.",
+    "-":"-....-","_":"..--.-","=":"-...-","+":".-.-.","@":".--.-.","&":".-..."
+  };
+
+  // Basic Arabic transliteration for common letters (approximate)
+  const AR = {
+    "ا":"A","أ":"A","إ":"A","آ":"A","ب":"B","ت":"T","ث":"TH","ج":"J","ح":"H","خ":"KH","د":"D","ذ":"TH",
+    "ر":"R","ز":"Z","س":"S","ش":"SH","ص":"S","ض":"D","ط":"T","ظ":"Z","ع":"A","غ":"G","ف":"F","ق":"Q",
+    "ك":"K","ل":"L","م":"M","ن":"N","ه":"H","و":"W","ي":"Y","ى":"A","ء":"A","ة":"H","ؤ":"W","ئ":"Y",
+    " ":" "
+  };
+
+  // Digraphs to single-letter Morse approximation (TH, SH, KH)
+  const DIGRAPH = { "TH":"T", "SH":"S", "KH":"K" };
+
+  const unit = 80; // milliseconds (dot length)
+  const dot = unit;
+  const dash = 3*unit;
+  const intra = unit;      // between dot/dash inside a letter
+  const inter = 3*unit;    // between letters
+  const wordGap = 7*unit;  // between words
+
+  const txt = document.getElementById('txt');
+  const morseEl = document.getElementById('morse');
+  const statusEl = document.getElementById('status');
+
+  function normalizeToLatin(str){
+    let out = "";
+    for (const ch of str){
+      if (AR[ch]){
+        out += AR[ch];
+      } else {
+        out += ch;
+      }
+    }
+    out = out.toUpperCase();
+
+    // apply digraph simplification
+    for (const [dg, rep] of Object.entries(DIGRAPH)){
+      out = out.replaceAll(dg, rep);
+    }
+    return out;
+  }
+
+  function toMorse(str){
+    const latin = normalizeToLatin(str);
+    let parts = [];
+    for (const ch of latin){
+      if (ch === " "){
+        parts.push("/"); // word separator
+      } else if (MORSE[ch]){
+        parts.push(MORSE[ch]);
+      } else {
+        // ignore unknown chars but keep separator
+      }
+    }
+    return parts.join(" ");
+  }
+
+  function morseToVibrationPattern(morse){
+    // Pattern array: [vibrate, pause, vibrate, pause, ...]
+    let pattern = [];
+    const tokens = morse.split(" ");
+    for (let i=0;i<tokens.length;i++){
+      const tok = tokens[i];
+      if (!tok) continue;
+
+      if (tok === "/"){
+        // word gap: pause only
+        if (pattern.length === 0) pattern.push(0);
+        pattern.push(wordGap);
+        continue;
+      }
+
+      // each letter
+      for (let j=0;j<tok.length;j++){
+        const s = tok[j];
+        if (s === ".") {
+          if (pattern.length === 0) pattern.push(0);
+          pattern.push(dot);
+        } else if (s === "-") {
+          if (pattern.length === 0) pattern.push(0);
+          pattern.push(dash);
+        }
+        // intra-symbol pause (except after last symbol)
+        if (j < tok.length-1) pattern.push(intra);
+      }
+      // letter gap pause (except if next token is word separator or end)
+      const next = tokens[i+1];
+      if (i < tokens.length-1 && next !== "/") pattern.push(inter);
+    }
+    return pattern;
+  }
+
+  function stopVibration(){
+    if ("vibrate" in navigator) navigator.vibrate(0);
+    statusEl.textContent = "تم الإيقاف.";
+  }
+
+  document.getElementById('btnStop').addEventListener('click', stopVibration);
+
+  document.getElementById('btnGo').addEventListener('click', () => {
+    statusEl.textContent = "";
+    if (!("vibrate" in navigator)) {
+      statusEl.style.color = "#a00";
+      statusEl.textContent = "متصفحك لا يدعم الاهتزاز (Vibration API). جرّب Chrome على Android.";
+      return;
+    }
+    statusEl.style.color = "#0a6";
+    const morse = toMorse(txt.value.trim());
+    morseEl.textContent = morse || "(فارغ)";
+    const pattern = morseToVibrationPattern(morse);
+
+    // Must be triggered by user gesture (this click)
+    const ok = navigator.vibrate(pattern);
+    statusEl.textContent = ok ? "بدأ الاهتزاز. إذا ما اشتغل: تأكد أنك على Android Chrome وأن الجهاز يسمح بالاهتزاز."
+                              : "المتصفح رفض تشغيل الاهتزاز. جرّب Chrome على Android واضغط الزر من هناك.";
+  });
+
+  // show initial morse
+  morseEl.textContent = toMorse(txt.value.trim());
+</script>
+</body>
+</html>
